@@ -110,7 +110,7 @@ def fake_manager(monkeypatch):
 def _spy(monkeypatch):
     """Patch webhook register/unregister, issue-registry, and connect-URL
     surfacing to spies (the connect-URL tests restore the real surfacing)."""
-    monkeypatch.setattr(esetup, "async_register_webhook", AsyncMock())
+    monkeypatch.setattr(esetup, "async_register_webhook", AsyncMock(return_value=False))
     monkeypatch.setattr(esetup, "async_unregister_webhook", AsyncMock())
     monkeypatch.setattr(esetup, "async_register_llm_api", AsyncMock())
     monkeypatch.setattr(esetup, "async_unregister_llm_api", MagicMock())
@@ -154,6 +154,10 @@ class TestBringUp:
             esetup.ISSUE_PACKAGE_FAILED,
             esetup.ISSUE_START_FAILED,
             esetup.ISSUE_UPDATE_HELD,
+            # A non-legacy bring-up (async_register_webhook returned
+            # restart_needed=False) also clears any stale legacy-OAuth restart
+            # repair from a prior legacy configuration.
+            esetup.ISSUE_LEGACY_OAUTH_RESTART,
         }
 
     async def test_local_only_skips_endpoint_but_keeps_forwarding(
@@ -317,6 +321,16 @@ class TestRevokeOnRemove:
         await esetup.async_revoke_credentials_on_remove(hass, entry)
         fake_manager.async_revoke_credentials.assert_awaited_once()
         esetup.ir.async_delete_issue.assert_called()
+
+    async def test_clears_legacy_oauth_restart_repair(self, fake_manager):
+        # The legacy-OAuth restart repair is filed only from bring-up, which
+        # never runs again for a removed entry — so removal must clear it too,
+        # or a still-pending restart leaves a dangling warning for a gone server.
+        hass = _make_hass()
+        entry = _make_entry()
+        await esetup.async_revoke_credentials_on_remove(hass, entry)
+        cleared = {c.args[2] for c in esetup.ir.async_delete_issue.call_args_list}
+        assert esetup.ISSUE_LEGACY_OAUTH_RESTART in cleared
 
 
 # ---------------------------------------------------------------------------
